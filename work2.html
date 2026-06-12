@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台灣景點互動查詢｜政府公開資料集</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Noto Sans TC", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f4f7fb;
+      color: #182033;
+    }
+    header {
+      padding: 28px 6vw;
+      background: linear-gradient(135deg, #19376d, #576cbc);
+      color: white;
+    }
+    header h1 { margin: 0 0 8px; font-size: clamp(26px, 4vw, 42px); }
+    header p { margin: 0; opacity: .9; }
+    main { padding: 24px 6vw 48px; }
+    .panel {
+      background: white;
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: 0 12px 30px rgba(25,55,109,.08);
+      margin-bottom: 20px;
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr 1fr auto;
+      gap: 12px;
+      align-items: end;
+    }
+    label { font-size: 14px; font-weight: 700; display: block; margin-bottom: 6px; }
+    input, select, button {
+      width: 100%;
+      padding: 12px 14px;
+      border: 1px solid #d6deee;
+      border-radius: 12px;
+      font-size: 15px;
+    }
+    button {
+      border: 0;
+      background: #19376d;
+      color: white;
+      cursor: pointer;
+      font-weight: 700;
+    }
+    button:hover { filter: brightness(1.08); }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+    .stat {
+      background: #eef4ff;
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .stat strong { display: block; font-size: 30px; color: #19376d; }
+    .layout {
+      display: grid;
+      grid-template-columns: 1.1fr .9fr;
+      gap: 20px;
+    }
+    #map { height: 560px; border-radius: 20px; overflow: hidden; }
+    .cards {
+      display: grid;
+      gap: 12px;
+      max-height: 560px;
+      overflow: auto;
+      padding-right: 6px;
+    }
+    .card {
+      border: 1px solid #e2e8f5;
+      border-radius: 16px;
+      padding: 14px;
+      background: #fff;
+    }
+    .card h3 { margin: 0 0 8px; color: #19376d; }
+    .card p { margin: 6px 0; line-height: 1.55; }
+    .tag {
+      display: inline-block;
+      padding: 4px 10px;
+      background: #eef4ff;
+      color: #19376d;
+      border-radius: 999px;
+      font-size: 13px;
+      margin-bottom: 8px;
+    }
+    .small { color: #65728a; font-size: 13px; }
+    @media (max-width: 900px) {
+      .controls, .stats, .layout { grid-template-columns: 1fr; }
+      #map { height: 420px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>台灣景點互動查詢</h1>
+    <p>資料來源：政府資料開放平臺／交通部觀光署「景點－觀光資訊資料庫」</p>
+  </header>
+
+  <main>
+    <section class="panel controls">
+      <div>
+        <label for="keyword">搜尋景點 / 地址 / 描述</label>
+        <input id="keyword" placeholder="例如：屏東、夜市、海邊、古蹟" />
+      </div>
+      <div>
+        <label for="city">縣市篩選</label>
+        <select id="city"><option value="">全部縣市</option></select>
+      </div>
+      <div>
+        <label for="sort">排序方式</label>
+        <select id="sort">
+          <option value="name">依景點名稱</option>
+          <option value="city">依縣市</option>
+        </select>
+      </div>
+      <button id="resetBtn">重設</button>
+    </section>
+
+    <section class="panel stats">
+      <div class="stat"><span>目前顯示</span><strong id="shownCount">0</strong><span>筆景點</span></div>
+      <div class="stat"><span>全部資料</span><strong id="totalCount">0</strong><span>筆景點</span></div>
+      <div class="stat"><span>縣市數量</span><strong id="cityCount">0</strong><span>個地區</span></div>
+    </section>
+
+    <section class="layout">
+      <div class="panel"><div id="map"></div></div>
+      <div class="panel">
+        <h2 style="margin-top:0">景點列表</h2>
+        <div id="cards" class="cards"></div>
+      </div>
+    </section>
+
+    <p class="small">提醒：若瀏覽器因 CORS 或資料壓縮檔限制無法直接讀取政府資料，頁面會自動載入內建展示資料。正式專題可以改成由後端 Python / Node.js 抓取公開資料後再提供給前端。</p>
+  </main>
+
+  <script>
+    const DATA_URL = "https://media.taiwan.net.tw/XMLReleaseALL_public/scenic_spot_C_f.json";
+
+    const backupData = [
+      { name: "墾丁國家公園", city: "屏東縣", address: "屏東縣恆春鎮", lat: 21.948, lon: 120.779, description: "南台灣著名自然景點，擁有海岸、森林與豐富生態。", tel: "" },
+      { name: "台北 101", city: "臺北市", address: "臺北市信義區信義路五段7號", lat: 25.0339, lon: 121.5645, description: "臺北代表性地標，可俯瞰城市景觀。", tel: "" },
+      { name: "日月潭", city: "南投縣", address: "南投縣魚池鄉", lat: 23.849, lon: 120.929, description: "臺灣知名湖泊景點，適合騎自行車、搭船與欣賞山水。", tel: "" },
+      { name: "駁二藝術特區", city: "高雄市", address: "高雄市鹽埕區大勇路1號", lat: 22.620, lon: 120.281, description: "由舊倉庫改造的藝文展演空間。", tel: "" }
+    ];
+
+    let allData = [];
+    let markers = [];
+
+    const map = L.map("map").setView([23.7, 121], 7);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+
+    const keyword = document.getElementById("keyword");
+    const city = document.getElementById("city");
+    const sort = document.getElementById("sort");
+    const cards = document.getElementById("cards");
+
+    function normalize(item) {
+      return {
+        name: item.Name || item.AttractionName || item.name || "未命名景點",
+        city: item.Region || item.City || item.city || guessCity(item.Add || item.PostalAddress || item.address || ""),
+        address: item.Add || item.PostalAddress || item.address || "未提供地址",
+        lat: Number(item.Py || item.PositionLat || item.lat),
+        lon: Number(item.Px || item.PositionLon || item.lon),
+        description: item.Description || item.Toldescribe || item.description || "未提供介紹",
+        tel: item.Tel || item.Telephones || item.tel || "未提供電話"
+      };
+    }
+
+    function guessCity(address) {
+      const match = String(address).match(/(.{2,3}[縣市])/);
+      return match ? match[1] : "未分類";
+    }
+
+    async function loadData() {
+      try {
+        const res = await fetch(DATA_URL);
+        const json = await res.json();
+        const raw = Array.isArray(json) ? json : (json.XML_Head?.Infos?.Info || json.Infos?.Info || []);
+        allData = raw.map(normalize).filter(x => x.lat && x.lon);
+      } catch (e) {
+        allData = backupData;
+      }
+      initCityOptions();
+      render();
+    }
+
+    function initCityOptions() {
+      const cities = [...new Set(allData.map(x => x.city).filter(Boolean))].sort();
+      city.innerHTML = `<option value="">全部縣市</option>` + cities.map(c => `<option value="${c}">${c}</option>`).join("");
+      document.getElementById("totalCount").textContent = allData.length;
+      document.getElementById("cityCount").textContent = cities.length;
+    }
+
+    function getFilteredData() {
+      const q = keyword.value.trim().toLowerCase();
+      let data = allData.filter(x => {
+        const text = `${x.name} ${x.city} ${x.address} ${x.description}`.toLowerCase();
+        const matchKeyword = !q || text.includes(q);
+        const matchCity = !city.value || x.city === city.value;
+        return matchKeyword && matchCity;
+      });
+      data.sort((a, b) => String(a[sort.value]).localeCompare(String(b[sort.value]), "zh-Hant"));
+      return data;
+    }
+
+    function render() {
+      const data = getFilteredData();
+      document.getElementById("shownCount").textContent = data.length;
+      renderCards(data.slice(0, 80));
+      renderMap(data.slice(0, 200));
+    }
+
+    function renderCards(data) {
+      cards.innerHTML = data.map(x => `
+        <article class="card">
+          <span class="tag">${x.city}</span>
+          <h3>${x.name}</h3>
+          <p><strong>地址：</strong>${x.address}</p>
+          <p><strong>電話：</strong>${x.tel}</p>
+          <p>${String(x.description).slice(0, 120)}...</p>
+        </article>
+      `).join("") || `<p>找不到符合條件的景點。</p>`;
+    }
+
+    function renderMap(data) {
+      markers.forEach(m => map.removeLayer(m));
+      markers = data.map(x => L.marker([x.lat, x.lon]).addTo(map).bindPopup(`<strong>${x.name}</strong><br>${x.address}`));
+      if (markers.length) {
+        const group = L.featureGroup(markers);
+        map.fitBounds(group.getBounds().pad(0.2));
+      }
+    }
+
+    keyword.addEventListener("input", render);
+    city.addEventListener("change", render);
+    sort.addEventListener("change", render);
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      keyword.value = "";
+      city.value = "";
+      sort.value = "name";
+      render();
+    });
+
+    loadData();
+  </script>
+</body>
+</html>
